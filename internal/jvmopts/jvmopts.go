@@ -22,9 +22,12 @@ package jvmopts
 import "strings"
 
 // AgentOptions are the JVM options that load a Java agent before main() runs. Any of them registers an early
-// JVMTI ClassFileLoadHook and pulls java.instrument into the modules resolved at start-up, which is exactly what
-// makes a JVM unable to use an AOT cache or a CDS archive: https://bugs.openjdk.org/browse/JDK-8356693 and
-// https://github.com/paketo-buildpacks/spring-boot/issues/561.
+// JVMTI ClassFileLoadHook and pulls java.instrument into the modules resolved at start-up, which is what makes a
+// JVM reject a CDS archive or AOT cache recorded without that same agent; the reports are collected in
+// https://github.com/paketo-buildpacks/spring-boot/issues/561. Note that https://bugs.openjdk.org/browse/JDK-8356693,
+// fixed in Java 25, concerns the other half: it lets the training run and the assembly phase carry an agent by
+// keeping everything the agent transforms out of the cache, so it does nothing for loading such a cache back in a
+// JVM that attaches an agent.
 var AgentOptions = []string{"-javaagent:", "-agentlib:", "-agentpath:"}
 
 // FirstAgentOption returns the first Java agent option found in options, a whitespace separated JVM option

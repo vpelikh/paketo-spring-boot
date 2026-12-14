@@ -49,12 +49,14 @@ func (s SpringPerformance) Execute() (map[string]string, error) {
 		if agent := jvmopts.FirstAgentOption(sherpa.GetEnvWithDefault("JAVA_TOOL_OPTIONS", "")); agent != "" {
 			// An agent is attached before main() runs: it registers an early JVMTI ClassFileLoadHook and adds
 			// java.instrument to the modules the JVM resolves at start-up, so the running JVM is not the one the
-			// cache was recorded with and refuses it, usually noisily and sometimes fatally,
+			// cache was recorded with and refuses it, noisily and to no purpose,
 			//     [error][cds] CDS is disabled because early JVMTI ClassFileLoadHook is in use
 			//     [error][aot] Unable to map shared spaces
-			// see https://github.com/paketo-buildpacks/spring-boot/issues/561. Contributing the flag buys the
-			// same dead weight the user believes they enabled, plus a confused JVM, so leave it out and say why.
-			// The app starts either way; only the optimization is gone, which is also what the build says.
+			// see https://github.com/paketo-buildpacks/spring-boot/issues/561. Contributing the flag buys the dead
+			// weight the user believes they enabled plus those lines, so leave it out and say why: the application
+			// then comes up exactly as it would with the optimization off. JDK-8356693 (Java 25) made the recording
+			// side tolerate an agent by keeping its effect out of the archive; loading that archive in a JVM that
+			// attaches an agent is still unsupported, so there is nothing to fall back to.
 			s.Logger.Infof("CDS & JVM AOT Cache disabled, not contributing %s to JAVA_TOOL_OPTIONS: a Java agent is attached, %s", cacheOption, agent)
 			s.Logger.Info("A JVM that loads a Java agent cannot use a CDS archive or an AOT cache recorded without that same agent, see https://github.com/paketo-buildpacks/spring-boot/issues/561. Run without the agent to get the optimization back.")
 		} else {
