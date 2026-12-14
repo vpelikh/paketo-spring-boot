@@ -134,11 +134,14 @@ limitation of HotSpot rather than of the buildpack, and of loading a cache speci
 [JDK-8356693](https://bugs.openjdk.org/browse/JDK-8356693), fixed in Java 25, taught the recording side to live
 with an agent on the command line - classes the agent transformed are kept out of the configuration, and the
 assembly phase does not load agents at all - which keeps the agent's effect out of the cache rather than making
-the cache usable by a JVM that attaches one. No JDK released today maps such a cache back into an
-agent-attached JVM; the question went to the
-[leyden-dev list](https://mail.openjdk.org/pipermail/leyden-dev/2026-January/002894.html) in January 2026, and
-the reports keep arriving in [#561](https://github.com/paketo-buildpacks/spring-boot/issues/561). So the two do
-not go together, whoever recorded the cache.
+the cache usable by a JVM that attaches one. That second half is the one that bites here: attaching an agent
+adds `java.instrument` to the modules resolved at start-up, which is precisely the property the loader compares
+against the dump time JVM, and reports in
+[#561](https://github.com/paketo-buildpacks/spring-boot/issues/561) still show it being rejected on Java 25 as
+of 2026-07-23. Newer JDK releases were not tested, so nothing is claimed about them. Whether the load side may
+change was raised on the
+[leyden-dev list](https://mail.openjdk.org/pipermail/leyden-dev/2026-January/002894.html) in January 2026, for
+the JDWP debug agent. Until that changes, an agent and a cache do not go together, whoever recorded the cache.
 
 Where the build sees the agent coming - through `JAVA_TOOL_OPTIONS`, through
 `TRAINING_RUN_JAVA_TOOL_OPTIONS`, or through the launch environment of a buildpack ordered before

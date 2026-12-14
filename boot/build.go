@@ -287,8 +287,9 @@ func (b Build) Build(context libcnb.BuildContext) (libcnb.BuildResult, error) {
 						"cache recorded without that same agent:\n"+
 						"    [error][aot] Mismatched values for property jdk.module.addmods: java.instrument specified during runtime but not during dump time\n"+
 						"    [error][cds] CDS is disabled because early JVMTI ClassFileLoadHook is in use\n"+
-						"No JDK can load such a cache back today - https://bugs.openjdk.org/browse/JDK-8356693, fixed in Java 25, made only the recording side "+
-						"tolerate an agent - so there is nothing to wait for here; see https://github.com/paketo-buildpacks/spring-boot/issues/561 and pick one of the two:\n"+
+						"Recording learned to live with an agent in Java 25 (https://bugs.openjdk.org/browse/JDK-8356693), but a JVM that attaches one still "+
+						"cannot map such a cache: the reports on https://github.com/paketo-buildpacks/spring-boot/issues/561 still say so for Java 25 as late "+
+						"as 2026-07-23, and newer JDK releases were not retested here. Pick one of the two:\n"+
 						"    * keep the agent and give up the optimization: BP_JVM_AOTCACHE_ENABLED=false and BP_JVM_CDS_ENABLED=false\n"+
 						"    * keep the optimization and give up the agent: drop the option above from %s, or disable the buildpack contributing it "+
 						"(opentelemetry, datadog, azure-application-insights, google-stackdriver)",
