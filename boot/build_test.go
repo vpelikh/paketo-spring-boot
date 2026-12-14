@@ -804,6 +804,72 @@ Spring-Boot-Lib: BOOT-INF/lib
 			Expect(err.Error()).To(Equal("build failed because of invalid user configuration"))
 		})
 
+		it("fails the build because a Java agent would be attached to the application JVM", func() {
+			t.Setenv("JAVA_TOOL_OPTIONS", "-javaagent:/layers/paketo-buildpacks_opentelemetry/opentelemetry-java/opentelemetry-javaagent.jar")
+
+			Expect(os.WriteFile(filepath.Join(ctx.Application.Path, "META-INF", "MANIFEST.MF"), []byte(`
+			Spring-Boot-Version: 3.3.1
+			Start-Class: test-class
+			Spring-Boot-Classes: BOOT-INF/classes
+			Spring-Boot-Lib: BOOT-INF/lib
+			`), 0644)).To(Succeed())
+
+			_, err := build.Build(ctx)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(Equal("build failed because of invalid user configuration"))
+		})
+
+		it("fails the build because the training run options contain a Java agent", func() {
+			t.Setenv("TRAINING_RUN_JAVA_TOOL_OPTIONS", "-XX:MaxMetaspaceSize=128M -agentlib:jdwp=transport=dt_socket,server=y,address=*:8000,suspend=n")
+
+			Expect(os.WriteFile(filepath.Join(ctx.Application.Path, "META-INF", "MANIFEST.MF"), []byte(`
+			Spring-Boot-Version: 3.3.1
+			Start-Class: test-class
+			Spring-Boot-Classes: BOOT-INF/classes
+			Spring-Boot-Lib: BOOT-INF/lib
+			`), 0644)).To(Succeed())
+
+			_, err := build.Build(ctx)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(Equal("build failed because of invalid user configuration"))
+		})
+
+		it("fails the build because a buildpack that ran before this one contributed a Java agent to the launch environment", func() {
+			dir := filepath.Join(ctx.Layers.Path, "opentelemetry-java", "env.launch")
+			Expect(os.MkdirAll(dir, 0755)).To(Succeed())
+			Expect(os.WriteFile(filepath.Join(dir, "JAVA_TOOL_OPTIONS_APPEND"), []byte("-javaagent:/layers/paketo-buildpacks_opentelemetry/opentelemetry-java/opentelemetry-javaagent.jar\n"), 0644)).To(Succeed())
+
+			Expect(os.WriteFile(filepath.Join(ctx.Application.Path, "META-INF", "MANIFEST.MF"), []byte(`
+			Spring-Boot-Version: 3.3.1
+			Start-Class: test-class
+			Spring-Boot-Classes: BOOT-INF/classes
+			Spring-Boot-Lib: BOOT-INF/lib
+			`), 0644)).To(Succeed())
+
+			_, err := build.Build(ctx)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(Equal("build failed because of invalid user configuration"))
+		})
+
+		it("contributes CdsAotCache layer & helper when JAVA_TOOL_OPTIONS merely mentions an agent", func() {
+			t.Setenv("BP_SPRING_AOT_ENABLED", "false")
+			t.Setenv("JAVA_TOOL_OPTIONS", "-Dmy.agent=-javaagent:/somewhere/agent.jar -XX:+ExitOnOutOfMemoryError")
+
+			Expect(os.WriteFile(filepath.Join(ctx.Application.Path, "META-INF", "MANIFEST.MF"), []byte(`
+			Spring-Boot-Version: 3.3.1
+			Start-Class: test-class
+			Spring-Boot-Classes: BOOT-INF/classes
+			Spring-Boot-Lib: BOOT-INF/lib
+			`), 0644)).To(Succeed())
+
+			result, err := build.Build(ctx)
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(result.Layers).To(HaveLen(3))
+			Expect(result.Layers[2].Name()).To(Equal("helper"))
+			Expect(result.Layers[2].(libpak.HelperLayerContributor).Names).To(Equal([]string{"performance"}))
+		})
+
 		it("contributes CdsAotCache layer & helper for Boot 3.3+ apps with TRAINING_RUN_JAVA_TOOL_OPTIONS but BP_SPRING_AOT_ENABLED is disabled", func() {
 			t.Setenv("BP_SPRING_AOT_ENABLED", "false")
 			t.Setenv("TRAINING_RUN_JAVA_TOOL_OPTIONS", "user-cds-opt")

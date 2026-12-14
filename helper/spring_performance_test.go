@@ -264,4 +264,79 @@ func testSpringPerformance(t *testing.T, context spec.G, it spec.S) {
 		})
 	})
 
+	context("a Java agent is attached", func() {
+		const options = "-XX:+ExitOnOutOfMemoryError -javaagent:/layers/paketo-buildpacks_opentelemetry/opentelemetry-java/opentelemetry-javaagent.jar"
+
+		var (
+			wd     string
+			tmpDir string
+		)
+
+		it.Before(func() {
+			t.Setenv("JAVA_TOOL_OPTIONS", options)
+
+			var err error
+			wd, err = os.Getwd()
+			Expect(err).NotTo(HaveOccurred())
+			tmpDir, err = os.MkdirTemp("", "spring-performance-agent")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.Chdir(tmpDir)).To(Succeed())
+		})
+
+		it.After(func() {
+			Expect(os.Chdir(wd)).To(Succeed())
+			Expect(os.RemoveAll(tmpDir)).To(Succeed())
+		})
+
+		it("leaves $JAVA_TOOL_OPTIONS alone rather than pointing the JVM at the CDS archive it must refuse", func() {
+			t.Setenv("BPL_SPRING_AOT_ENABLED", "false")
+			t.Setenv("BPL_JVM_CDS_ENABLED", "true")
+			Expect(os.WriteFile(filepath.Join(tmpDir, "application.jsa"), []byte{}, 0644)).To(Succeed())
+
+			Expect(s.Execute()).To(Equal(map[string]string{
+				"JAVA_TOOL_OPTIONS": options,
+			}))
+		})
+
+		it("still contributes -Dspring.aot.enabled=true, which no agent has any argument with", func() {
+			t.Setenv("BPL_SPRING_AOT_ENABLED", "true")
+			t.Setenv("BPL_JVM_CDS_ENABLED", "false")
+
+			Expect(s.Execute()).To(Equal(map[string]string{
+				"JAVA_TOOL_OPTIONS": options + " -Dspring.aot.enabled=true",
+			}))
+		})
+
+		it("skips a pre-recorded cache named by $BPL_JVM_AOTCACHE as well", func() {
+			t.Setenv("BPL_SPRING_AOT_ENABLED", "false")
+			t.Setenv("BPL_JVM_AOTCACHE", "/layers/paketo-buildpacks_spring-boot/performance/application.aot")
+
+			Expect(s.Execute()).To(Equal(map[string]string{
+				"JAVA_TOOL_OPTIONS": options,
+			}))
+		})
+
+		it("is noticed however the agent was written into $JAVA_TOOL_OPTIONS", func() {
+			t.Setenv("JAVA_TOOL_OPTIONS", "-agentlib:jdwp=transport=dt_socket,server=y,address=*:8000,suspend=n")
+			t.Setenv("BPL_SPRING_AOT_ENABLED", "false")
+			t.Setenv("BPL_JVM_AOTCACHE_ENABLED", "true")
+			Expect(os.WriteFile(filepath.Join(tmpDir, "application.aot"), []byte{}, 0644)).To(Succeed())
+
+			Expect(s.Execute()).To(Equal(map[string]string{
+				"JAVA_TOOL_OPTIONS": "-agentlib:jdwp=transport=dt_socket,server=y,address=*:8000,suspend=n",
+			}))
+		})
+
+		it("does not hide the optimization when $JAVA_TOOL_OPTIONS only mentions an agent", func() {
+			t.Setenv("JAVA_TOOL_OPTIONS", "-Dwrapper.agent=-javaagent:/somewhere/else.jar")
+			t.Setenv("BPL_SPRING_AOT_ENABLED", "false")
+			t.Setenv("BPL_JVM_AOTCACHE_ENABLED", "true")
+			Expect(os.WriteFile(filepath.Join(tmpDir, "application.aot"), []byte{}, 0644)).To(Succeed())
+
+			Expect(s.Execute()).To(Equal(map[string]string{
+				"JAVA_TOOL_OPTIONS": "-Dwrapper.agent=-javaagent:/somewhere/else.jar -XX:AOTCache=application.aot",
+			}))
+		})
+	})
+
 }

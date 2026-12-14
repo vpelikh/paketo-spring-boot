@@ -41,6 +41,9 @@ The buildpack will do the following:
     * If the application is AOT instrumented (presence of `META-INF/native-image` folder) AND `BP_SPRING_AOT_ENABLED` is set to `true` AND `TRAINING_RUN_JAVA_TOOL_OPTIONS` (or deprecated CDS_TRAINING_JAVA_TOOL_OPTIONS`) is set
       * fail the build with "build failed because of invalid user configuration" - the reason being is that the AOT classes used during training run won't be compatible with a different set of `JAVA_TOOL_OPTIONS` at runtime
       * the Spring team explains this issue in detail here: https://github.com/spring-projects/spring-boot/issues/41348
+    * If `BP_JVM_AOTCACHE_ENABLED` (or deprecated `BP_JVM_CDS_ENABLED`) is set to `true` AND the application JVM would start with a Java agent (`-javaagent`, `-agentlib` or `-agentpath` in `JAVA_TOOL_OPTIONS` or `TRAINING_RUN_JAVA_TOOL_OPTIONS`, or contributed to the launch environment by a buildpack that ran before this one)
+      * fail the build with "build failed because of invalid user configuration" - see the [Java agents and the CDS / AOT Cache](#java-agents-and-the-cds--aot-cache) section below
+      * an agent that only shows up at start-up, because the buildpack contributing it runs after this one or because it arrives with the container environment, cannot be caught here: the runtime helper skips the cache option in that case
 * If `<APPLICATION_ROOT>/META-INF/MANIFEST.MF` contains a `Spring-Boot-Native-Processed` entry OR if `$BP_MAVEN_ACTIVE_PROFILES` contains the `native` profile:
   * A build plan entry is provided, `native-image-application`, which can be required by the `native-image` [buildpack](https://github.com/paketo-buildpacks/native-image) to automatically trigger a native image build
 * When contributing to a native image application:
@@ -112,6 +115,35 @@ cache. That status belongs to the application rather than to the cache, so the t
 judged on what it produced: if the cache exists, is not empty, and the image JRE loads it
 (`-XX:AOTMode=on`), the build keeps it and logs the failure instead of stopping. A run that
 produced no usable cache still fails the build.
+
+## Java agents and the CDS / AOT Cache
+
+A JVM attaches a Java agent (`-javaagent`, `-agentlib`, `-agentpath`) before `main()` runs. Doing so
+registers an early JVMTI ClassFileLoadHook and adds `java.instrument` to the modules resolved at
+start-up, so the running JVM is no longer shaped like the one that recorded the cache, and HotSpot
+refuses it:
+
+```
+[error][cds] CDS is disabled because early JVMTI ClassFileLoadHook is in use
+[error][aot] Mismatched values for property jdk.module.addmods: java.instrument specified during runtime but not during dump time
+[error][aot] Unable to map shared spaces
+```
+
+The image pays for a training run and gets neither the memory nor the startup-time saving with it.
+This is a limitation of the JVM rather than of the buildpack, tracked in
+[#561](https://github.com/paketo-buildpacks/spring-boot/issues/561) together with the JDK work it
+needs; until that lands, an agent and a cache do not go together, whatever records the cache.
+
+Where the build sees the agent coming - through `JAVA_TOOL_OPTIONS`, through
+`TRAINING_RUN_JAVA_TOOL_OPTIONS`, or through the launch environment of a buildpack ordered before
+this one - it stops the build and names both ways out: keep the agent and turn the optimization off,
+or keep the optimization and drop the agent (usually by disabling the OpenTelemetry, Datadog, Azure
+Application Insights, or similar buildpack). An agent added by a buildpack ordered after this one, or
+supplied when the container starts, is invisible to a build; the `performance` helper then leaves the
+`-XX:SharedArchiveFile=` / `-XX:AOTCache=` option out of `JAVA_TOOL_OPTIONS` and logs why, rather than
+handing the JVM an archive it can only argue with. The application comes up exactly as it would with
+the optimization turned off, and `-Dspring.aot.enabled=true`, which no agent has any argument with,
+is still contributed.
 
 ## Bindings
 The buildpack optionally accepts the following bindings:

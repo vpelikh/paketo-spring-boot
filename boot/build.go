@@ -269,6 +269,34 @@ func (b Build) Build(context libcnb.BuildContext) (libcnb.BuildResult, error) {
 			cdsTrainingJavaToolOptions = sherpa.GetEnvWithDefault("JAVA_TOOL_OPTIONS", "")
 		}
 
+		if performanceType == CdsAotCache {
+			// The cache only loads in a JVM that comes up the way the recording one did, and a Java agent makes
+			// sure it does not: it is attached before main(), which both installs an early JVMTI ClassFileLoadHook
+			// and adds java.instrument to the modules resolved at start-up. Better to stop here than to ship an
+			// image that paid for a training run whose result the JVM then throws away.
+			trainingRunJavaToolOptions := ""
+			if cdsTrainingJavaToolOptionsProvided {
+				trainingRunJavaToolOptions = cdsTrainingJavaToolOptions
+			}
+
+			if agent, found := FindJavaAgent(sherpa.GetEnvWithDefault("JAVA_TOOL_OPTIONS", ""), trainingRunJavaToolOptions, context.Layers.Path); found {
+				b.Logger.Infof(color.RedString("%s", fmt.Sprintf(
+					"ERROR: a Java agent is not compatible with the JVM AOT Cache / Spring CDS optimization enabled by BP_JVM_AOTCACHE_ENABLED or BP_JVM_CDS_ENABLED.\n"+
+						"The application JVM would start with %s\n"+
+						"A JVM attaches the agent before main() runs, which installs an early JVMTI ClassFileLoadHook and changes the modules loaded, so it rejects a "+
+						"cache recorded without that same agent:\n"+
+						"    [error][aot] Mismatched values for property jdk.module.addmods: java.instrument specified during runtime but not during dump time\n"+
+						"    [error][cds] CDS is disabled because early JVMTI ClassFileLoadHook is in use\n"+
+						"https://github.com/paketo-buildpacks/spring-boot/issues/561 tracks the JDK support this needs; meanwhile pick one of the two:\n"+
+						"    * keep the agent and give up the optimization: BP_JVM_AOTCACHE_ENABLED=false and BP_JVM_CDS_ENABLED=false\n"+
+						"    * keep the optimization and give up the agent: drop the option above from %s, or disable the buildpack contributing it "+
+						"(opentelemetry, datadog, azure-application-insights, google-stackdriver)",
+					agent.Option, agent.Source)))
+
+				return libcnb.BuildResult{}, fmt.Errorf("build failed because of invalid user configuration")
+			}
+		}
+
 		if performanceType == CdsAotCache || performanceType == ExtractLayout {
 			mainClass, _ = manifest.Get("Start-Class")
 			classpathString = "runner.jar"

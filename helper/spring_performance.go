@@ -17,10 +17,13 @@
 package helper
 
 import (
+	"fmt"
 	"os"
 
 	"github.com/paketo-buildpacks/libpak/bard"
 	"github.com/paketo-buildpacks/libpak/sherpa"
+
+	"github.com/paketo-buildpacks/spring-boot/v5/internal/jvmopts"
 )
 
 type SpringPerformance struct {
@@ -41,26 +44,59 @@ func (s SpringPerformance) Execute() (map[string]string, error) {
 		values = append(values, "-Dspring.aot.enabled=true")
 	}
 
-	if aotCachePath != "" {
-		s.Logger.Infof("JVM AOT Cache Enabled, contributing -XX:AOTCache=%s to JAVA_TOOL_OPTIONS", aotCachePath)
-		values = append(values, "-XX:AOTCache="+aotCachePath)
-	} else if aotCacheEnabled {
-		applicationJsa := "application.jsa"
-		applicationAot := "application.aot"
-
-		if _, errJsa := os.Stat(applicationJsa); errJsa == nil {
-			s.Logger.Info("Spring CDS Enabled, contributing -XX:SharedArchiveFile=application.jsa to JAVA_TOOL_OPTIONS")
-			values = append(values, "-XX:SharedArchiveFile=application.jsa")
+	cacheOption, cacheMessage := s.cacheOption(aotCacheEnabled, aotCachePath)
+	if cacheOption != "" {
+		if agent := jvmopts.FirstAgentOption(sherpa.GetEnvWithDefault("JAVA_TOOL_OPTIONS", "")); agent != "" {
+			// An agent is attached before main() runs: it registers an early JVMTI ClassFileLoadHook and adds
+			// java.instrument to the modules the JVM resolves at start-up, so the running JVM is not the one the
+			// cache was recorded with and refuses it, usually noisily and sometimes fatally,
+			//     [error][cds] CDS is disabled because early JVMTI ClassFileLoadHook is in use
+			//     [error][aot] Unable to map shared spaces
+			// see https://github.com/paketo-buildpacks/spring-boot/issues/561. Contributing the flag buys the
+			// same dead weight the user believes they enabled, plus a confused JVM, so leave it out and say why.
+			// The app starts either way; only the optimization is gone, which is also what the build says.
+			s.Logger.Infof("CDS & JVM AOT Cache disabled, not contributing %s to JAVA_TOOL_OPTIONS: a Java agent is attached, %s", cacheOption, agent)
+			s.Logger.Info("A JVM that loads a Java agent cannot use a CDS archive or an AOT cache recorded without that same agent, see https://github.com/paketo-buildpacks/spring-boot/issues/561. Run without the agent to get the optimization back.")
 		} else {
-			if _, errAot := os.Stat(applicationAot); errAot == nil {
-				s.Logger.Info("JVM AOT Cache Enabled, contributing -XX:AOTCache=application.aot to JAVA_TOOL_OPTIONS")
-				values = append(values, "-XX:AOTCache=application.aot")
-			} else {
-				s.Logger.Info("Something went wrong, neither application.jsa nor application.aot found, CDS/AOT Cache optimization disabled")
-				s.Logger.Infof("Errors looking for  application.jsa and application.aot: %v - %v", errJsa, errAot)
-			}
+			s.Logger.Info(cacheMessage)
+			values = append(values, cacheOption)
 		}
 	}
+
 	opts := sherpa.AppendToEnvVar("JAVA_TOOL_OPTIONS", " ", values...)
 	return map[string]string{"JAVA_TOOL_OPTIONS": opts}, nil
+}
+
+// cacheOption returns the JVM option that switches the recorded CDS archive or AOT cache on, together with the
+// message that announces it. An empty option means there is nothing to contribute, which it has reported itself
+// in that case.
+func (s SpringPerformance) cacheOption(aotCacheEnabled bool, aotCachePath string) (string, string) {
+	if aotCachePath != "" {
+		return "-XX:AOTCache=" + aotCachePath,
+			fmt.Sprintf("JVM AOT Cache Enabled, contributing -XX:AOTCache=%s to JAVA_TOOL_OPTIONS", aotCachePath)
+	}
+
+	if !aotCacheEnabled {
+		return "", ""
+	}
+
+	applicationJsa := "application.jsa"
+	applicationAot := "application.aot"
+
+	_, errJsa := os.Stat(applicationJsa)
+	if errJsa == nil {
+		return "-XX:SharedArchiveFile=application.jsa",
+			"Spring CDS Enabled, contributing -XX:SharedArchiveFile=application.jsa to JAVA_TOOL_OPTIONS"
+	}
+
+	_, errAot := os.Stat(applicationAot)
+	if errAot == nil {
+		return "-XX:AOTCache=application.aot",
+			"JVM AOT Cache Enabled, contributing -XX:AOTCache=application.aot to JAVA_TOOL_OPTIONS"
+	}
+
+	s.Logger.Info("Something went wrong, neither application.jsa nor application.aot found, CDS/AOT Cache optimization disabled")
+	s.Logger.Infof("Errors looking for  application.jsa and application.aot: %v - %v", errJsa, errAot)
+
+	return "", ""
 }

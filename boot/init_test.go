@@ -35,5 +35,6 @@ func TestUnit(t *testing.T) {
 	suite("WebApplicationTypeResolver", testWebApplicationTypeResolver)
 	suite("NativeImage", testNativeImage)
 	suite("JavaVersion", testJavaMajorVersion)
+	suite("JavaAgent", testJavaAgent)
 	suite.Run(t)
 }
